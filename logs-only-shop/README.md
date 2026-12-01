@@ -17,10 +17,12 @@ Nginx serves the browser application and proxies `/api/products` to catalog and
 `/api/checkout` to checkout. Checkout calls catalog and payment over HTTP and
 inserts successful orders into PostgreSQL. Catalog reads products from PostgreSQL.
 
-Python services emit plain-text business logs plus Gunicorn access logs. Nginx and
+Python services emit JSON business logs (with `trace_id` and `span_id` when a span is active) plus Gunicorn access logs. Nginx and
 PostgreSQL emit their normal logs. Browser logs remain in its developer console.
-Logs are not forwarded to Grafana. There is no OpenTelemetry SDK, auto-instrumentation,
-collector, trace exporter, application metrics endpoint, or metrics exporter.
+Logs are not forwarded to Grafana. The Python services use the OpenTelemetry SDK with Flask,
+requests and psycopg instrumentation and an OTLP/HTTP trace exporter, configured through the
+standard `OTEL_EXPORTER_OTLP_*` environment variables. There is no application metrics endpoint
+or metrics exporter.
 PostgreSQL's internal statistics are not an exported application metrics pipeline.
 
 ## Scenarios

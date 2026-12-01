@@ -1,4 +1,5 @@
 """Deliberately logs-only services. No tracing SDK, metrics, or telemetry exporter."""
+import json
 import logging
 import os
 import time
@@ -7,11 +8,48 @@ import uuid
 import psycopg
 import requests
 from flask import Flask, jsonify, request
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.flask import FlaskInstrumentor
+from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
+from opentelemetry.instrumentation.requests import RequestsInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 SERVICE = os.environ["SERVICE"]
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s " + SERVICE + " %(message)s")
+
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        entry = {
+            "time": self.formatTime(record),
+            "level": record.levelname,
+            "service": SERVICE,
+            "message": record.getMessage(),
+        }
+        context = trace.get_current_span().get_span_context()
+        if context.is_valid:
+            entry["trace_id"] = trace.format_trace_id(context.trace_id)
+            entry["span_id"] = trace.format_span_id(context.span_id)
+        if record.exc_info:
+            entry["exception"] = self.formatException(record.exc_info)
+        return json.dumps(entry)
+
+
+handler = logging.StreamHandler()
+handler.setFormatter(JsonFormatter())
+logging.basicConfig(level=logging.INFO, handlers=[handler])
 log = logging.getLogger(SERVICE)
+
+provider = TracerProvider(resource=Resource.create({"service.name": SERVICE}))
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+RequestsInstrumentor().instrument()
+PsycopgInstrumentor().instrument()
+
 app = Flask(__name__)
+FlaskInstrumentor().instrument_app(app)
 
 
 def database():
